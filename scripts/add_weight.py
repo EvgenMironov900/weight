@@ -7,6 +7,10 @@ from datetime import date
 # Путь к файлу weight.json (в папке уровнем выше scripts/)
 JSON_FILE = os.path.join(os.path.dirname(__file__), '..', 'weight.json')
 
+def число(текст):
+    """Разбирает вес: допускает запятую как десятичный разделитель."""
+    return float(текст.replace(',', '.'))
+
 def add_weight(weight, note=''):
     # Загружаем существующие данные (если файл есть)
     if os.path.exists(JSON_FILE):
@@ -48,9 +52,9 @@ if __name__ == '__main__':
         sys.exit(1)
     
     try:
-        weight = float(sys.argv[1])
+        weight = число(sys.argv[1])
     except ValueError:
-        print("❌ Вес должен быть числом")
+        print("❌ Вес должен быть числом (можно с запятой или точкой)")
         sys.exit(1)
     
     note = sys.argv[2] if len(sys.argv) > 2 else ''
