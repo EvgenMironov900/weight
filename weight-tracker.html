@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Динамика веса</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; max-width: 700px; margin: 2rem auto; padding: 0 1rem; }
+    h1, h2 { margin-bottom: 0.5rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
+    th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; }
+    canvas { margin-top: 1.5rem; width: 100%; height: 260px; border: 1px solid #eee; border-radius: 8px; background: #fafafa; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-top: 1rem; }
+    .stat-item { background: #f5f5f5; padding: 0.75rem; border-radius: 6px; text-align: center; }
+    .stat-label { color: #555; font-size: 0.85rem; }
+    .stat-value { font-weight: bold; font-size: 1.1rem; color: #222; }
+    hr { margin: 2rem 0; }
+  </style>
+</head>
+
+<body>
+
+  <h1>📉 Динамика веса</h1>
+  
+  <!-- ГЛАВНЫЙ БЛОК: ИМПОРТ С ПЕРЕТАСКИВАНИЕМ -->
+  <div id="dropZone" style="background: #e3f2fd; padding: 20px; border-radius: 8px; margin-bottom: 20px; border: 2px dashed #2196F3; text-align: center; transition: background 0.3s;">
+    <h2 style="margin-top: 0; color: #1565c0;">1. Загрузите данные (JSON)</h2>
+    <p style="color: #555; margin-bottom: 15px;">Перетащите файл сюда или нажмите кнопку ниже</p>
+    
+    <!-- Скрытое поле для выбора файла -->
+    <input type="file" id="importFile" accept=".json" style="display: none;">
+    
+    <!-- Кнопка выбора -->
+    <button type="button" onclick="document.getElementById('importFile').click()" 
+            style="background: #2196F3; color: white; border: none; padding: 15px 30px; font-size: 18px; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
+      📁 Выбрать файл JSON
+    </button>
+    
+    <!-- Статус импорта -->
+    <p id="importStatus" style="color: #2e7d32; margin-top: 15px; font-weight: bold; display: none;"></p>
+  </div>
+
+  <!-- СТАТИСТИКА -->
+  <h2>Статистика</h2>
+  <div class="stats" id="stats"></div>
+
+  <!-- ГРАФИК -->
+  <h2>График</h2>
+  <canvas id="chart" width="660" height="260"></canvas>
+
+  <!-- ИСТОРИЯ -->
+  <h2>История записей</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Дата</th>
+        <th>Вес, кг</th>
+        <th>Заметка</th>
+      </tr>
+    </thead>
+    <tbody id="entriesTable"></tbody>
+  </table>
+
+  <hr>
+  
+  <!-- ЭКСПОРТ -->
+  <div style="text-align: right; margin-top: 20px;">
+    <button id="btnExport" type="button" style="background: #607D8B; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-size: 14px;">💾 Скачать бэкап JSON</button>
+    <button id="btnExportCSV" type="button" style="background: #607D8B; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-size: 14px; margin-left: 10px;">📊 Скачать CSV</button>
+  </div>
+
+<script>
+'use strict';
+
+const KEY = 'weights_data_v4';
+const AUTHOR = 'Евгений Миронов (EvgenMironov900)';
+let data = []; 
+
+// --- Обработка файла ---
+function handleFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (evt) {
+    try {
+      const json = JSON.parse(evt.target.result);
+      let entries = [];
+
+      if (json && json.weight_journal && Array.isArray(json.weight_journal.entries)) {
+        entries = json.weight_journal.entries;
+      } else if (Array.isArray(json)) {
+        entries = json;
+      }
+
+      const imported = entries.map(function (e) {
+        return {
+          date: e.date,
+          weight: parseFloat(String(e.weight).replace(',', '.')),
+          note: e.note || ''
+        };
+      }).filter(function (e) {
+        return e.date && !isNaN(e.weight);
+      });
+
+      // ПОЛНАЯ ЗАМЕНА ДАННЫХ (без слияния)
+      data = imported.sort(function (a, b) { return (a.date < b.date ? -1 : 1); });
+      
+      saveData();
+      
+      // Формируем сообщение
+      let dataDateStr = "нет данных";
+      if (data.length > 0) {
+        const lastDate = new Date(data[data.length - 1].date);
+        const d = String(lastDate.getDate()).padStart(2, '0');
+        const m = String(lastDate.getMonth() + 1).padStart(2, '0');
+        const y = String(lastDate.getFullYear()).slice(-2);
+        dataDateStr = `${d}.${m}.${y}`;
+      }
+
+      document.getElementById('importStatus').textContent = `✅ Загружен файл: ${file.name} (последняя запись: ${dataDateStr}, всего: ${data.length})`;
+      document.getElementById('importStatus').style.display = 'block';
+      
+    } catch (err) {
+      alert('Ошибка при чтении JSON: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+// --- Выбор файла через кнопку ---
+document.getElementById('importFile').addEventListener('change', function (e) {
+  handleFile(e.target.files[0]);
+  e.target.value = ''; // Сброс, чтобы можно было выбрать тот же файл
+});
+
+// --- Drag-and-Drop (перетаскивание) ---
+const dropZone = document.getElementById('dropZone');
+
+// Отменяем стандартное поведение браузера (открытие файла)
+['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+  dropZone.addEventListener(eventName, preventDefaults, false);
+});
+
+function preventDefaults(e) {
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+// Подсветка при наведении
+['dragenter', 'dragover'].forEach(eventName => {
+  dropZone.addEventListener(eventName, () => dropZone.style.background = '#bbdefb', false);
+});
+
+['dragleave', 'drop'].forEach(eventName => {
+  dropZone.addEventListener(eventName, () => dropZone.style.background = '#e3f2fd', false);
+});
+
+// Обработка сброса файла
+dropZone.addEventListener('drop', (e) => {
+  const dt = e.dataTransfer;
+  const files = dt.files;
+  if (files.length > 0) {
+    handleFile(files[0]);
+  }
+}, false);
+
+// --- Вспомогательные функции ---
+function saveData() {
+  localStorage.setItem(KEY, JSON.stringify(data));
+  render();
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, function (s) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s];
+  });
+}
+
+// --- Отрисовка таблицы ---
+function render() {
+  const tbody = document.getElementById('entriesTable');
+  tbody.innerHTML = '';
+  data.slice().reverse().forEach(function (e) {
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td>' + escapeHtml(e.date) + '</td>' +
+      '<td>' + escapeHtml(String(e.weight)) + '</td>' +
+      '<td>' + escapeHtml(e.note || '') + '</td>';
+    tbody.appendChild(tr);
+  });
+
+  renderStats();
+  renderChart();
+}
+
+// --- Статистика ---
+function renderStats() {
+  const el = document.getElementById('stats');
+  if (!data.length) {
+    el.innerHTML = '<div class="stat-item"><div class="stat-label">Нет записей</div></div>';
+    return;
+  }
+
+  const weights = data.map(function (e) { return e.weight; });
+  const min = Math.min.apply(null, weights);
+  const max = Math.max.apply(null, weights);
+  const last = weights[weights.length - 1];
+  const first = weights[0];
+  const change = last - first;
+
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const days = Math.round(
+    (new Date(data[data.length - 1].date) - new Date(data[0].date)) / msPerDay
+  );
+  const perDay = days > 0 ? change / days : null;
+  const perDayText = perDay === null
+    ? '—'
+    : (perDay > 0 ? '+' : '') + perDay.toFixed(3) + ' кг/день';
+
+  el.innerHTML =
+    '<div class="stat-item"><div class="stat-label">Всего записей</div>' +
+    '<div class="stat-value">' + data.length + '</div></div>' +
+    '<div class="stat-item"><div class="stat-label">Последний вес</div>' +
+    '<div class="stat-value">' + last + ' кг</div></div>' +
+    '<div class="stat-item"><div class="stat-label">Минимум</div>' +
+    '<div class="stat-value" style="color:#2e7d32">' + min + ' кг</div></div>' +
+    '<div class="stat-item"><div class="stat-label">Максимум</div>' +
+    '<div class="stat-value" style="color:#c62828">' + max + ' кг</div></div>' +
+    '<div class="stat-item"><div class="stat-label">Изменение с начала</div>' +
+    '<div class="stat-value">' + (change > 0 ? '+' : '') + change.toFixed(2) + ' кг</div></div>' +
+    '<div class="stat-item"><div class="stat-label">Среднее за день</div>' +
+    '<div class="stat-value">' + perDayText + '</div></div>';
+}
+
+// --- График ---
+function renderChart() {
+  const canvas = document.getElementById('chart');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (!data.length) {
+    ctx.fillStyle = '#999';
+    ctx.font = '14px Arial';
+    ctx.fillText('Нет данных для графика', 30, 40);
+    return;
+  }
+
+  const padding = 45;
+  const w = canvas.width - padding * 2;
+  const h = canvas.height - padding * 2;
+
+  const minWeight = Math.min.apply(null, data.map(function (e) { return e.weight; })) - 0.5;
+  const maxWeight = Math.max.apply(null, data.map(function (e) { return e.weight; })) + 0.5;
+  const rangeWeight = maxWeight - minWeight || 1;
+
+  const startDate = new Date(data[0].date).getTime();
+  const endDate = new Date(data[data.length - 1].date).getTime();
+  const msRange = (endDate - startDate) || 1;
+
+  function xOf(d) { return padding + (new Date(d).getTime() - startDate) / msRange * w; }
+  function yOf(v) { return canvas.height - padding - (v - minWeight) / rangeWeight * h; }
+
+  ctx.font = '12px Arial';
+  ctx.fillStyle = '#555';
+  const steps = 5;
+  for (let i = 0; i <= steps; i++) {
+    const v = minWeight + rangeWeight * (i / steps);
+    const y = yOf(v);
+    ctx.strokeStyle = '#eee';
+    ctx.beginPath();
+    ctx.moveTo(padding, y);
+    ctx.lineTo(canvas.width - padding, y);
+    ctx.stroke();
+    ctx.fillText(v.toFixed(1), 5, y + 4);
+  }
+
+  ctx.strokeStyle = '#0055cc';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  data.forEach(function (e, i) {
+    const x = xOf(e.date);
+    const y = yOf(e.weight);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  data.forEach(function (e) {
+    const x = xOf(e.date);
+    const y = yOf(e.weight);
+    ctx.fillStyle = '#0055cc';
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle = '#555';
+  const points = [0, Math.floor(data.length / 2), data.length - 1];
+  points.forEach(function (idx) {
+    const d = new Date(data[idx].date);
+    const label =
+      String(d.getDate()).padStart(2, '0') + '.' +
+      String(d.getMonth() + 1).padStart(2, '0');
+    const x = xOf(data[idx].date);
+    ctx.fillText(label, Math.max(5, x - 14), canvas.height - 12);
+  });
+}
+
+// --- Экспорт ---
+document.getElementById('btnExport').addEventListener('click', function () {
+  const exportObj = {
+    weight_journal: {
+      version: '1.0',
+      created: data.length ? data[0].date : '',
+      updated: data.length ? new Date().toISOString().split('T')[0] : '',
+      author: AUTHOR,
+      entries: data.map(function (e) {
+        return { date: e.date, weight: e.weight, note: e.note };
+      })
+    }
+  };
+  const jsonText = JSON.stringify(exportObj, null, 2) + '\n';
+  downloadBlob(new Blob([jsonText], { type: 'application/json' }), 'weight-journal.json');
+});
+
+document.getElementById('btnExportCSV').addEventListener('click', function () {
+  let csv = 'date,weight,note\n';
+  data.forEach(function (e) {
+    const safeNote = (e.note || '').replace(/"/g, '""');
+    csv += '"' + e.date + '",' + String(e.weight) + ',"' + safeNote + '"\n';
+  });
+  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'weight-journal.csv');
+});
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// При загрузке страницы показываем пустой экран (ждем импорта)
+render();
+</script>
+</body>
+</html>
