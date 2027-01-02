@@ -51,7 +51,7 @@ def show_weight():
             print(format_entry(entry))
         
         skipped = len(entries) - HEAD_COUNT - TAIL_COUNT
-        print(f"... (пропущено {skipped} {Соглпад(skipped, ('записей', 'запись', 'записи'))}) ...")        
+        print(f"... ({Соглпад(skipped, ('пропущено', 'пропущена', 'пропущено'))} {skipped} {Соглпад(skipped, ('записей', 'запись', 'записи'))}) ...")        
         
         
         for entry in entries[-TAIL_COUNT:]:
